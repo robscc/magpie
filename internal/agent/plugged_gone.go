@@ -67,7 +67,9 @@ func pluggedOff(spec string) *Agent {
 		return nil
 	}
 	p, err := agentplug.Compile(spec, file)
-	if err != nil {
+	if err != nil || p.Desc.KnownOnly() {
+		// a client known only by its User-Agent has no file magpie wired,
+		// so nothing is stashed for it to put back
 		return nil
 	}
 	home, cfg := homes()

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/memdistill"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // genericIcon are the clients magpie has no logo for yet, drawn with the
@@ -22,7 +24,9 @@ var genericIcon = map[string]bool{"ante": true, "pencil": true, "openpencil": tr
 // one not there shows its raw id and the cube (jiabubu on Discord:
 // kimi-code-cli and kimi-code-desktop). This holds the table to the ids
 // the gateway records, and each entry's icon to a file app.js's icon()
-// loads: a PNG only when pngIcons names it, else an SVG.
+// loads: a PNG only when pngIcons names it, else an SVG; a plugin's own
+// picture (a provider's plugin icon, kept under the icon folder as
+// file:<name>) when the client is one a plugin adds.
 func TestEveryClientHasNameAndIcon(t *testing.T) {
 	js, err := os.ReadFile("assets/app.js")
 	if err != nil {
@@ -46,8 +50,16 @@ func TestEveryClientHasNameAndIcon(t *testing.T) {
 		}
 		switch {
 		case a.Icon == "generic":
-			if !genericIcon[a.ID] {
+			// a plugin's agent without a picture of its own has magpie's
+			// glyph (pluggedIcon), as a built-in in genericIcon does
+			if !genericIcon[a.ID] && a.Plugin == "" {
 				t.Errorf("%s is drawn with the generic cube: give it its real logo", a.ID)
+			}
+		case a.Plugin != "" && strings.HasPrefix(a.Icon, "file:"):
+			// the picture the plugin gave, kept as a provider's own is
+			// (provider.StoreIcon), which icon() loads from api/icons/
+			if _, err := os.Stat(filepath.Join(provider.IconDir(), strings.TrimPrefix(a.Icon, "file:"))); err != nil {
+				t.Errorf("%s's icon %s has no file in %s", a.ID, a.Icon, provider.IconDir())
 			}
 		case a.Icon == "" || strings.HasPrefix(a.Icon, "file:") || strings.ContainsAny(a.Icon, ":/"):
 			t.Errorf("%s's icon %q isn't one of magpie's", a.ID, a.Icon)

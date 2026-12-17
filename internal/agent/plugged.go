@@ -88,7 +88,9 @@ func PluginAgentOf(spec string) string {
 }
 
 // pluggedAgents are the agents plugins add, but one whose id or alias is
-// one of builtin's, which errs (when not nil) says.
+// one of builtin's, which errs (when not nil) says. A client a plugin
+// adds that is known only by its User-Agent is not among them: it is in
+// Clients (pluggedKnown), and nothing is wired for it.
 func pluggedAgents(home string, builtin []*Agent, errs map[string]string) []*Agent {
 	list, lerrs := agentplug.List()
 	for k, v := range lerrs {
@@ -112,6 +114,9 @@ func pluggedAgents(home string, builtin []*Agent, errs map[string]string) []*Age
 			if errs != nil {
 				errs[p.Spec] = fmt.Sprintf("agent id %q is magpie's own agent's", p.Desc.ID)
 			}
+			continue
+		}
+		if p.Desc.KnownOnly() {
 			continue
 		}
 		out = append(out, plugged(here(home), p))

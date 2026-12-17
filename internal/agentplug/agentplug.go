@@ -41,6 +41,25 @@
 //	  keys: { defaultProvider: "magpie" },
 //	}
 //
+// A client that reaches the gateway under its own name but keeps its
+// provider settings in a file of its own, which magpie neither reads nor
+// writes (Ginno, robscc/ginno), is known only by its User-Agent, as the
+// clients in internal/agent's others are (#10351). Its agent export says
+// no config, so magpie writes nothing for it: ua, what its User-Agent
+// begins with, and icon, a picture (a data:image URI or an https URL on a
+// public host, as a provider's plugin icon is), with name, aliases,
+// website and description as for any agent. It is among agent.Clients,
+// drawn with its picture on the Routing and Usage pages, and is no row on
+// the Agents page; a field for an agent magpie wires (model, startup,
+// launch, library, settings, connect) is refused, as there is no file to
+// wire. Without icon it has the plugin market's picture for its plugin,
+// else the generic one.
+//
+//	export const agent = {
+//	  id: "ginno", name: "Ginno",
+//	  ua: ["ginno"], icon: "data:image/svg+xml;utf8,<svg …>",
+//	}
+//
 // The agent export may also say where its agent reads what magpie's
 // Library gives (internal/library): an instructions file, an MCP file in
 // one of MCPFormats, and a skills folder; each is optional.
@@ -520,62 +539,44 @@ func Compile(spec, file string) (*Agent, error) {
 	}
 	// connect only: with no model key, connect's keys are all magpie
 	// writes, so a module with neither would write nothing
-	if a.Desc.Startup != nil && !a.has {
-		return nil, errors.New("agent.startup names the model, but there is no connect to write the gateway into agent.config")
-	}
-	if a.Desc.Model == "" && !a.has {
-		return nil, errors.New("agent.model names no key, and there is no connect to write the gateway: say one or both")
+	if a.Desc.KnownOnly() {
+		// nothing is written for a client known only by its User-Agent:
+		// connect and own would never be called
+		if a.has || a.hasOwn {
+			return nil, errors.New("with no agent.config the agent is a client known only by its User-Agent, for which connect and own are never called: say agent.config, or leave them out")
+		}
+	} else {
+		if a.Desc.Startup != nil && !a.has {
+			return nil, errors.New("agent.startup names the model, but there is no connect to write the gateway into agent.config")
+		}
+		if a.Desc.Model == "" && !a.has {
+			return nil, errors.New("agent.model names no key, and there is no connect to write the gateway: say one or both")
+		}
 	}
 	return a, nil
 }
 
+// KnownOnly says the agent is a client known only by its User-Agent: it
+// names no config, so magpie writes nothing for it (checkKnown). It is
+// among agent.Clients, not among the agents magpie wires.
+func (d *Desc) KnownOnly() bool { return d.Config == "" }
+
 func (d *Desc) check() error {
 	d.ID = strings.TrimSpace(d.ID)
-	switch {
-	case !idOK.MatchString(d.ID):
+	if !idOK.MatchString(d.ID) {
 		return fmt.Errorf("agent.id %q: lower-case letters, digits, '.', '_' and '-' only", d.ID)
-	case strings.TrimSpace(d.Config) == "":
-		return errors.New("agent.config names no file")
 	}
+	d.Config = strings.TrimSpace(d.Config)
 	d.Model = strings.TrimSpace(d.Model)
 	if d.Name == "" {
 		d.Name = d.ID
 	}
-	if d.Format == "" {
-		d.Format = FormatOf(d.Config)
-	}
-	switch d.Format {
-	case "json", "yaml", "toml", "env":
-	case "":
-		return fmt.Errorf("agent.config %q: say its agent.format (json, yaml, toml or env)", d.Config)
-	default:
-		return fmt.Errorf("agent.format %q: json, yaml, toml or env", d.Format)
-	}
-	if st := d.Startup; st != nil {
-		st.Model = strings.TrimSpace(st.Model)
-		switch {
-		case d.Model != "":
-			return errors.New("agent.model and agent.startup.model both name the model: say one")
-		case strings.TrimSpace(st.Config) == "":
-			return errors.New("agent.startup.config names no file")
-		case st.Model == "":
-			return errors.New("agent.startup.model names no key")
-		case strings.TrimSpace(st.Config) == strings.TrimSpace(d.Config):
-			return errors.New("agent.startup.config is agent.config: name the model in it with agent.model")
+	if d.Config == "" {
+		if err := d.checkKnown(); err != nil {
+			return err
 		}
-		if _, ok := st.Keys[st.Model]; ok {
-			return fmt.Errorf("agent.startup.keys has %q, the model's own key", st.Model)
-		}
-		if st.Format == "" {
-			st.Format = FormatOf(st.Config)
-		}
-		switch st.Format {
-		case "json", "yaml", "toml", "env":
-		case "":
-			return fmt.Errorf("agent.startup.config %q: say its agent.startup.format (json, yaml, toml or env)", st.Config)
-		default:
-			return fmt.Errorf("agent.startup.format %q: json, yaml, toml or env", st.Format)
-		}
+	} else if err := d.checkFile(); err != nil {
+		return err
 	}
 	l := &d.Library
 	l.Instructions, l.MCP, l.Skills = strings.TrimSpace(l.Instructions), strings.TrimSpace(l.MCP), strings.TrimSpace(l.Skills)
@@ -588,8 +589,11 @@ func (d *Desc) check() error {
 	case l.MCP != "" && !slices.Contains(MCPFormats, l.MCPFormat):
 		return fmt.Errorf("agent.library.mcpFormat %q: one of %s", l.MCPFormat, strings.Join(MCPFormats, ", "))
 	}
+	// what its User-Agent begins with, lower-case; a blank one would
+	// begin every User-Agent there is
+	d.UA = slices.DeleteFunc(d.UA, func(u string) bool { return strings.TrimSpace(u) == "" })
 	for i, u := range d.UA {
-		d.UA[i] = strings.ToLower(u)
+		d.UA[i] = strings.ToLower(strings.TrimSpace(u))
 	}
 	if w := strings.TrimSpace(d.Website); strings.HasPrefix(w, "https://") || strings.HasPrefix(w, "http://") {
 		d.Website = w
@@ -677,6 +681,95 @@ func (d *Desc) check() error {
 		d.Aliases[i] = al
 	}
 	return d.checkSettings()
+}
+
+// checkFile checks what an agent with a config file says about it: its
+// format, and the file apart its startup model is in.
+func (d *Desc) checkFile() error {
+	if d.Format == "" {
+		d.Format = FormatOf(d.Config)
+	}
+	switch d.Format {
+	case "json", "yaml", "toml", "env":
+	case "":
+		return fmt.Errorf("agent.config %q: say its agent.format (json, yaml, toml or env)", d.Config)
+	default:
+		return fmt.Errorf("agent.format %q: json, yaml, toml or env", d.Format)
+	}
+	if st := d.Startup; st != nil {
+		st.Model = strings.TrimSpace(st.Model)
+		switch {
+		case d.Model != "":
+			return errors.New("agent.model and agent.startup.model both name the model: say one")
+		case strings.TrimSpace(st.Config) == "":
+			return errors.New("agent.startup.config names no file")
+		case st.Model == "":
+			return errors.New("agent.startup.model names no key")
+		case strings.TrimSpace(st.Config) == d.Config:
+			return errors.New("agent.startup.config is agent.config: name the model in it with agent.model")
+		}
+		if _, ok := st.Keys[st.Model]; ok {
+			return fmt.Errorf("agent.startup.keys has %q, the model's own key", st.Model)
+		}
+		if st.Format == "" {
+			st.Format = FormatOf(st.Config)
+		}
+		switch st.Format {
+		case "json", "yaml", "toml", "env":
+		case "":
+			return fmt.Errorf("agent.startup.config %q: say its agent.startup.format (json, yaml, toml or env)", st.Config)
+		default:
+			return fmt.Errorf("agent.startup.format %q: json, yaml, toml or env", st.Format)
+		}
+	}
+	return nil
+}
+
+// checkKnown checks a client known only by its User-Agent: an agent with
+// no config, which magpie writes nothing for. It says ua, what its
+// User-Agent begins with, and icon, a picture; every field that is for an
+// agent magpie wires is refused, as there is no file to wire it to, and
+// connect is never called (Compile).
+func (d *Desc) checkKnown() error {
+	var said []string
+	add := func(on bool, field string) {
+		if on {
+			said = append(said, field)
+		}
+	}
+	add(d.Format != "", "agent.format")
+	add(d.Model != "", "agent.model")
+	add(strings.TrimSpace(d.Prefix) != "", "agent.prefix")
+	add(strings.TrimSpace(d.Bin) != "", "agent.bin")
+	add(d.Startup != nil, "agent.startup")
+	add(d.Launch != nil, "agent.launch")
+	add(strings.TrimSpace(d.Base) != "", "agent.base")
+	add(len(d.Merge) > 0, "agent.merge")
+	add(len(d.Settings) > 0, "agent.settings")
+	add(d.Effort, "agent.effort")
+	add(d.WSL, "agent.wsl")
+	if l := &d.Library; strings.TrimSpace(l.Instructions) != "" || strings.TrimSpace(l.MCP) != "" || strings.TrimSpace(l.Skills) != "" || strings.TrimSpace(l.MCPFormat) != "" {
+		add(true, "agent.library")
+	}
+	if len(said) > 0 {
+		return fmt.Errorf("with no agent.config the agent is a client known only by its User-Agent, which magpie writes nothing for: %s name what magpie wires, so say agent.config", strings.Join(said, ", "))
+	}
+	if !slices.ContainsFunc(d.UA, func(u string) bool { return strings.TrimSpace(u) != "" }) {
+		return errors.New("with no agent.config the agent is a client known only by its User-Agent: say agent.ua, what its User-Agent begins with")
+	}
+	if ic := strings.TrimSpace(d.Icon); ic != "" && !pictureIcon(ic) {
+		return fmt.Errorf("agent.icon %q: a picture, a data:image URI or an https URL on a public host, as a provider's plugin icon is", ic)
+	}
+	return nil
+}
+
+// pictureIcon says whether icon is a picture a plugin gives: a data:image
+// URI or an https URL, the two provider.PluginOwnIcon keeps. A bundled
+// icon's name or a path in the plugin is not one: magpie's page loads no
+// file of a plugin's but a picture it kept.
+func pictureIcon(icon string) bool {
+	i := strings.ToLower(strings.TrimSpace(icon))
+	return strings.HasPrefix(i, "data:image/") || strings.HasPrefix(i, "https://")
 }
 
 // checkSettings fills in each setting's file, format, path and default,

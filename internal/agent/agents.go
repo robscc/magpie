@@ -376,8 +376,9 @@ var others = []*Agent{
 }
 
 // Clients is everyone whose requests the gateway knows by name: every
-// agent, detected or not, and the others. It is what the Usage and
-// Routing views draw a request's client with.
+// agent, detected or not, the others, and the clients plugins add that
+// are known only by their User-Agent. It is what the Usage and Routing
+// views draw a request's client with.
 //
 // It leaves WSL's distros unasked: their agents are never clients, and a
 // wsl.exe that hangs held the Sessions and Usage pages' first open (Looks)
@@ -395,7 +396,9 @@ func ClientsIn(all []*Agent) []*Agent {
 			out = append(out, a)
 		}
 	}
-	return append(out, others...)
+	out = append(out, others...)
+	// the clients plugins know only by their User-Agent, after magpie's own
+	return append(out, pluggedKnown(out)...)
 }
 
 // All returns every agent magpie knows about, detected or not: its own,
